@@ -1,0 +1,515 @@
+package com.capijt.pala;
+
+import net.minecraft.core.particles.*;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
+import net.minecraft.network.syncher.*;
+import net.minecraft.server.level.*;
+import net.minecraft.sounds.*;
+import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.world.BossEvent;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.monster.Monster;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Vector3f;
+
+import java.util.*;
+
+public class PalaBoss extends Monster {
+    public static final int NADA = 0, GOLPE = 1, ONDA = 2, EXCAVAR = 3, LLUVIA = 4, REMOLINO = 5,
+            GRIETAS = 6, TOPOS = 7, BUMERAN = 8, FOSA = 9, TERREMOTO = 10, APARECER = 11, CAMBIO = 12;
+    private static final String[] NOMBRES = {"", "Golpe de pala", "Onda de grava", "Excavación sorpresa",
+            "Lluvia de piedras", "Remolino de pala", "Grietas explosivas", "Topos mineros", "Pala bumerán",
+            "Fosa de arena", "¡TERREMOTO DEL YACIMIENTO!"};
+    private static final int[] DURACION = {0, 40, 50, 70, 60, 60, 60, 40, 65, 100, 180, 60, 60};
+    private static final int[] RECARGA = {0, 100, 160, 280, 320, 240, 300, 600, 200, 400, 900};
+
+    private static final EntityDataAccessor<Integer> HABILIDAD = SynchedEntityData.defineId(PalaBoss.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Integer> TIEMPO = SynchedEntityData.defineId(PalaBoss.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Integer> FASE = SynchedEntityData.defineId(PalaBoss.class, EntityDataSerializers.INT);
+    // Posición de la pala lanzada, relativa al jefe
+    private static final EntityDataAccessor<Vector3f> LANZADA = SynchedEntityData.defineId(PalaBoss.class, EntityDataSerializers.VECTOR3);
+
+    private final ServerBossEvent barra = new ServerBossEvent(Component.literal("La Pala Ancestral"),
+            BossEvent.BossBarColor.YELLOW, BossEvent.BossBarOverlay.NOTCHED_10);
+    private final int[] enfriamiento = new int[11];
+    private final List<Vec3> zonas = new ArrayList<>();
+    private final Set<UUID> golpeados = new HashSet<>();
+    private final List<Topo> topos = new ArrayList<>();
+    private Vec3 centro, marca = Vec3.ZERO, dir = Vec3.ZERO;
+    private boolean iniciado;
+    private int jugadores = 1, pausa = 40, combo = 0, sinJugadores = 0;
+
+    public PalaBoss(EntityType<? extends Monster> type, Level level) {
+        super(type, level);
+        setPersistenceRequired();
+        xpReward = 500;
+    }
+
+    public static AttributeSupplier.Builder attributes() {
+        return Monster.createMonsterAttributes().add(Attributes.MAX_HEALTH, 300)
+                .add(Attributes.MOVEMENT_SPEED, 0.23).add(Attributes.FOLLOW_RANGE, 64)
+                .add(Attributes.KNOCKBACK_RESISTANCE, 1).add(Attributes.STEP_HEIGHT, 1.5);
+    }
+
+    @Override
+    protected void defineSynchedData(SynchedEntityData.Builder b) {
+        super.defineSynchedData(b);
+        b.define(HABILIDAD, 0);
+        b.define(TIEMPO, 0);
+        b.define(FASE, 1);
+        b.define(LANZADA, new Vector3f());
+    }
+
+    public int habilidad() { return entityData.get(HABILIDAD); }
+    public int tiempo() { return entityData.get(TIEMPO); }
+    public int fase() { return entityData.get(FASE); }
+    public Vector3f lanzada() { return entityData.get(LANZADA); }
+    public boolean isFighting() { return iniciado && isAlive(); }
+
+    private int vidaTotal() { return 300 + 200 * (jugadores - 1); }
+    private float dano(float base) { return 4 * base * (1 + 0.07F * (jugadores - 1)); }
+    private double velocidad() {
+        double f = fase() == 1 ? 1.0 : fase() == 2 ? 1.15 : 1.38;
+        return f * (1 + 0.04 * (jugadores - 1));
+    }
+
+    // ---------- Bucle principal ----------
+    @Override
+    protected void customServerAiStep() {
+        ServerLevel level = (ServerLevel) level();
+        if (centro == null) centro = position();
+        List<ServerPlayer> vivos = level.getPlayers(p -> p.isAlive() && !p.isSpectator() && !p.isCreative()
+                && p.position().distanceTo(centro) < 32);
+
+        if (!iniciado) {
+            if (vivos.stream().anyMatch(p -> p.position().distanceTo(centro) < 24)) iniciar(level);
+            return;
+        }
+        sinJugadores = vivos.isEmpty() ? sinJugadores + 1 : 0;
+        if (sinJugadores > 200) { reiniciar(); return; }
+        barra.setProgress(getHealth() / getMaxHealth());
+        if (vivos.isEmpty()) return;
+
+        ServerPlayer objetivo = vivos.stream().min(Comparator.comparingDouble(p -> p.distanceToSqr(this))).get();
+        for (int i = 1; i < enfriamiento.length; i++) if (enfriamiento[i] > 0) enfriamiento[i]--;
+
+        float pct = getHealth() / getMaxHealth();
+        int nueva = pct <= 0.3501F ? 3 : pct <= 0.7001F ? 2 : 1;
+        if (nueva > fase()) cambiarFase(level, nueva);
+
+        if (position().distanceTo(centro) > 26) teleportTo(centro.x, centro.y, centro.z);
+        if (fase() > 1 && tickCount % 4 == 0)
+            particulas(level, fase() == 3 ? ParticleTypes.FLAME : ParticleTypes.LAVA, position().add(0, 2, 0), fase() * 2, 0.8);
+
+        int h = habilidad();
+        if (h == NADA) {
+            mirar(objetivo.position());
+            if (distanceTo(objetivo) > 3.5) getNavigation().moveTo(objetivo, velocidad());
+            else getNavigation().stop();
+            if (--pausa <= 0) elegir(level, objetivo, vivos);
+            return;
+        }
+        getNavigation().stop();
+        int t = tiempo();
+        ejecutar(level, h, t, vivos);
+        entityData.set(TIEMPO, t + 1);
+        if (t + 1 >= DURACION[h]) terminar(h);
+    }
+
+    private void iniciar(ServerLevel level) {
+        iniciado = true;
+        jugadores = Math.max(1, level.getServer().getPlayerCount());
+        setHealth(getMaxHealth());
+        barra.setName(Component.literal("La Pala Ancestral (" + vidaTotal() + " HP)"));
+        empezar(APARECER);
+        titulo(level, "§6LA PALA ANCESTRAL");
+        sonido(SoundEvents.WARDEN_ROAR, 2F, 0.6F);
+    }
+
+    private void reiniciar() {
+        iniciado = false;
+        sinJugadores = 0;
+        entityData.set(FASE, 1);
+        setGlowingTag(false);
+        terminar(habilidad());
+        Arrays.fill(enfriamiento, 0);
+        topos.forEach(Topo::discard);
+        topos.clear();
+        setHealth(getMaxHealth());
+        barra.setProgress(1);
+        teleportTo(centro.x, centro.y, centro.z);
+    }
+
+    private void cambiarFase(ServerLevel level, int nueva) {
+        entityData.set(FASE, nueva);
+        setGlowingTag(true);
+        empezar(CAMBIO);
+        combo = 0;
+        barra.setColor(nueva == 2 ? BossEvent.BossBarColor.RED : BossEvent.BossBarColor.PURPLE);
+        titulo(level, nueva == 2 ? "§cFase 2: Furia subterránea" : "§4Fase 3: Destructor del subsuelo");
+        sonido(SoundEvents.WARDEN_ROAR, 3F, nueva == 2 ? 0.8F : 0.5F);
+        particulas(level, ParticleTypes.EXPLOSION, position().add(0, 2, 0), 20, 2);
+    }
+
+    private void empezar(int h) {
+        entityData.set(HABILIDAD, h);
+        entityData.set(TIEMPO, 0);
+        entityData.set(LANZADA, new Vector3f());
+        zonas.clear();
+        golpeados.clear();
+    }
+
+    private void terminar(int h) {
+        empezar(NADA);
+        // Encadena 1, 2 o 3 ataques según la fase; el definitivo nunca se encadena
+        boolean encadenar = h >= GOLPE && h <= FOSA && ++combo < fase();
+        if (!encadenar) combo = 0;
+        pausa = encadenar ? 8 : 40;
+    }
+
+    private void elegir(ServerLevel level, ServerPlayer objetivo, List<ServerPlayer> vivos) {
+        int max = fase() == 1 ? LLUVIA : fase() == 2 ? TOPOS : TERREMOTO;
+        List<Integer> libres = new ArrayList<>();
+        for (int i = 1; i <= max; i++) {
+            if (enfriamiento[i] > 0 || (i == TERREMOTO && combo > 0)) continue;
+            if ((i == GOLPE || i == REMOLINO) && distanceTo(objetivo) > 7) continue;
+            libres.add(i);
+        }
+        // Si alguien se esconde, está muy alto o muy lejos, excava hasta él
+        for (ServerPlayer p : vivos) {
+            if (enfriamiento[EXCAVAR] == 0 && (p.getY() - getY() > 6 || !hasLineOfSight(p))) {
+                usar(level, EXCAVAR, p, vivos);
+                return;
+            }
+        }
+        if (libres.isEmpty()) return;
+        usar(level, libres.get(random.nextInt(libres.size())), vivos.get(random.nextInt(vivos.size())), vivos);
+    }
+
+    private void usar(ServerLevel level, int h, ServerPlayer p, List<ServerPlayer> vivos) {
+        empezar(h);
+        enfriamiento[h] = (int) (RECARGA[h] * (fase() == 1 ? 1 : fase() == 2 ? 0.8 : 0.65));
+        mirar(p.position());
+        marca = p.position();
+        dir = p.position().subtract(position()).multiply(1, 0, 1).normalize();
+        vivos.forEach(v -> v.displayClientMessage(Component.literal("§e" + NOMBRES[h]), true));
+        switch (h) {
+            case LLUVIA -> {
+                vivos.forEach(v -> zonas.add(v.position()));
+                for (int i = 0; i < 8 + fase() * 3; i++) zonas.add(alAzar(16));
+            }
+            case GRIETAS -> {
+                vivos.forEach(v -> zonas.add(position().add(v.position().subtract(position()).multiply(1, 0, 1).normalize().scale(20))));
+                for (int i = 0; i < 3; i++) zonas.add(alAzar(20));
+            }
+            case TERREMOTO -> {
+                for (int i = 0; i < 4; i++) zonas.add(centro.add(Math.cos(i * Math.PI / 2) * 12, 0, Math.sin(i * Math.PI / 2) * 12));
+                titulo(level, "§4¡Ve a las zonas verdes!");
+                sonido(SoundEvents.WARDEN_SONIC_CHARGE, 3F, 0.5F);
+            }
+            default -> sonido(SoundEvents.EVOKER_PREPARE_ATTACK, 2F, 0.7F);
+        }
+    }
+
+    // ---------- Las 10 habilidades ----------
+    private void ejecutar(ServerLevel level, int h, int t, List<ServerPlayer> vivos) {
+        switch (h) {
+            case GOLPE -> {
+                if (t < 20 && t % 4 == 0) for (int i = 2; i <= 6; i += 2) anillo(level, position().add(dir.scale(i)), 1, rojo());
+                if (t == 20) {
+                    sonido(SoundEvents.ANVIL_LAND, 2F, 0.5F);
+                    particulas(level, bloque(Blocks.DIRT), position().add(dir.scale(3)), 80, 2);
+                    for (ServerPlayer p : vivos) {
+                        Vec3 v = p.position().subtract(position()).multiply(1, 0, 1);
+                        if (v.length() < 6.5 && v.normalize().dot(dir) > 0.4) pegar(p, 7, 1.5);
+                    }
+                }
+            }
+            case ONDA -> {
+                if (t < 20 && t % 4 == 0) for (int i = 1; i <= 24; i++) particulas(level, rojo(), position().add(dir.scale(i)), 2, 0.2);
+                if (t == 20) sonido(SoundEvents.GRAVEL_BREAK, 3F, 0.5F);
+                if (t >= 20 && t < 44) {
+                    Vec3 o = position().add(dir.scale(t - 19));
+                    particulas(level, bloque(Blocks.GRAVEL), o.add(0, 0.5, 0), 40, 0.7);
+                    for (ServerPlayer p : vivos) if (cerca(p, o, 1.7) && golpeados.add(p.getUUID())) pegar(p, 5, 0.8);
+                }
+            }
+            case EXCAVAR -> {
+                if (t < 20) particulas(level, bloque(Blocks.DIRT), position(), 30, 1);
+                if (t == 0) sonido(SoundEvents.ROOTED_DIRT_BREAK, 3F, 0.6F);
+                if (t == 20) marca = vivos.get(random.nextInt(vivos.size())).position();
+                if (t >= 20 && t < 50 && t % 3 == 0) anillo(level, marca, 3, rojo());
+                if (t == 50) {
+                    teleportTo(marca.x, marca.y, marca.z);
+                    sonido(SoundEvents.ROOTED_DIRT_BREAK, 3F, 0.4F);
+                    particulas(level, bloque(Blocks.DIRT), marca, 150, 2);
+                    for (ServerPlayer p : vivos) if (cerca(p, marca, 3)) pegar(p, 8, 1);
+                }
+            }
+            case LLUVIA -> {
+                for (Vec3 z : zonas) {
+                    if (t < 40 && t % 5 == 0) anillo(level, z, 2, rojo());
+                    if (t >= 20 && t < 40) particulas(level, bloque(Blocks.STONE), z.add(0, (40 - t) * 0.6, 0), 8, 0.4);
+                    if (t == 40) particulas(level, ParticleTypes.EXPLOSION, z.add(0, 0.5, 0), 2, 0.5);
+                }
+                if (t == 40) {
+                    sonido(SoundEvents.STONE_BREAK, 4F, 0.5F);
+                    for (ServerPlayer p : vivos) if (zonas.stream().anyMatch(z -> cerca(p, z, 2))) pegar(p, 6, 0.3);
+                }
+            }
+            case REMOLINO -> {
+                if (t < 20 && t % 4 == 0) anillo(level, position(), 6, rojo());
+                if (t >= 20 && t < 55) {
+                    anillo(level, position().add(0, 1.5, 0), 4, ParticleTypes.CLOUD);
+                    particulas(level, ParticleTypes.SWEEP_ATTACK, position().add(0, 1.5, 0), 4, 3);
+                    if (t % 8 == 0) sonido(SoundEvents.PLAYER_ATTACK_SWEEP, 3F, 0.6F);
+                    for (ServerPlayer p : vivos) if (cerca(p, position(), 6) && golpeados.add(p.getUUID())) pegar(p, 8, 1.8);
+                }
+            }
+            case GRIETAS -> {
+                for (Vec3 fin : zonas) {
+                    if (t < 40 && t % 5 == 0) linea(level, fin, rojo());
+                    if (t == 40) linea(level, fin, ParticleTypes.LAVA);
+                    if (t == 40) linea(level, fin, ParticleTypes.EXPLOSION);
+                }
+                if (t == 40) {
+                    sonido(SoundEvents.GENERIC_EXPLODE.value(), 3F, 0.7F);
+                    for (ServerPlayer p : vivos) if (zonas.stream().anyMatch(f -> enLinea(p.position(), position(), f, 1.3))) pegar(p, 9, 0.5);
+                }
+            }
+            case TOPOS -> {
+                if (t == 20) {
+                    topos.removeIf(x -> !x.isAlive());
+                    for (int i = topos.size(); i < Math.min(10, 2 + jugadores); i++) {
+                        Topo topo = PalaMod.TOPO.get().create(level);
+                        if (topo == null) continue;
+                        Vec3 p = position().add(random.nextInt(9) - 4, 0, random.nextInt(9) - 4);
+                        topo.owner = this;
+                        topo.moveTo(p.x, p.y, p.z, 0, 0);
+                        topo.getAttribute(Attributes.ATTACK_DAMAGE).setBaseValue(dano(3));
+                        level.addFreshEntity(topo);
+                        topos.add(topo);
+                        particulas(level, bloque(Blocks.DIRT), p, 30, 0.5);
+                    }
+                    sonido(SoundEvents.SILVERFISH_AMBIENT, 3F, 0.5F);
+                }
+            }
+            case BUMERAN -> {
+                Vec3 fin = position().add(dir.scale(Math.min(22, marca.distanceTo(position()) + 5)));
+                if (t < 20 && t % 4 == 0) linea(level, fin, rojo());
+                if (t == 20) sonido(SoundEvents.BLAZE_SHOOT, 3F, 0.5F);
+                if (t == 40) golpeados.clear(); // la vuelta también golpea
+                if (t >= 20 && t < 60) {
+                    double k = t < 40 ? (t - 19) / 20.0 : (59 - t) / 20.0;
+                    Vec3 rel = fin.subtract(position()).scale(k);
+                    entityData.set(LANZADA, rel.toVector3f());
+                    Vec3 o = position().add(rel);
+                    particulas(level, ParticleTypes.CRIT, o.add(0, 1.5, 0), 10, 0.5);
+                    for (ServerPlayer p : vivos) if (cerca(p, o, 2) && golpeados.add(p.getUUID())) pegar(p, 9, 1);
+                }
+                if (t == 60) entityData.set(LANZADA, new Vector3f());
+            }
+            case FOSA -> {
+                if (t % 4 == 0 && t < 80) {
+                    anillo(level, marca, 7, bloque(Blocks.SAND));
+                    anillo(level, marca, 4, rojo());
+                    particulas(level, bloque(Blocks.SAND), marca, 30, 3);
+                }
+                if (t % 20 == 0) sonido(SoundEvents.SAND_BREAK, 3F, 0.5F);
+                if (t < 80 && t % 5 == 0) for (ServerPlayer p : vivos) if (cerca(p, marca, 7)) {
+                    Vec3 v = marca.subtract(p.position()).multiply(1, 0, 1).normalize().scale(0.25);
+                    p.setDeltaMovement(v.x, p.getDeltaMovement().y, v.z);
+                    p.hurtMarked = true;
+                }
+                if (t == 80) {
+                    sonido(SoundEvents.GENERIC_EXPLODE.value(), 3F, 0.5F);
+                    particulas(level, ParticleTypes.EXPLOSION, marca.add(0, 0.5, 0), 20, 2.5);
+                    for (ServerPlayer p : vivos) if (cerca(p, marca, 4)) pegar(p, 8, 1.2);
+                }
+            }
+            case TERREMOTO -> {
+                if (t < 80 && t % 4 == 0) {
+                    for (Vec3 z : zonas) anillo(level, z, 4, ParticleTypes.HAPPY_VILLAGER);
+                    for (int r = 6; r <= 24; r += 6) anillo(level, centro, r, ParticleTypes.END_ROD);
+                }
+                if (t == 80) {
+                    sonido(SoundEvents.LIGHTNING_BOLT_THUNDER, 5F, 0.5F);
+                    for (int i = 0; i < 60; i++) {
+                        Vec3 p = alAzar(24);
+                        if (zonas.stream().noneMatch(z -> cerca(p, z, 4))) particulas(level, ParticleTypes.EXPLOSION, p, 1, 0);
+                    }
+                    for (ServerPlayer p : vivos) if (zonas.stream().noneMatch(z -> cerca(p, z, 4))) pegar(p, 10, 0.5);
+                }
+                // Tres ondas expansivas: hay que saltarlas
+                for (int inicio = 100; inicio <= 140; inicio += 20) {
+                    int edad = t - inicio;
+                    if (edad == 0) sonido(SoundEvents.STONE_BREAK, 4F, 0.4F);
+                    if (edad < 0 || edad > 34) continue;
+                    double r = edad * 0.75;
+                    anillo(level, centro, r, bloque(Blocks.DIRT));
+                    for (ServerPlayer p : vivos) {
+                        double d = Math.hypot(p.getX() - centro.x, p.getZ() - centro.z);
+                        if (p.onGround() && Math.abs(d - r) < 0.6) pegar(p, 5, 0.4);
+                    }
+                }
+            }
+            default -> {
+                if (t % 3 == 0) {
+                    particulas(level, bloque(Blocks.DIRT), position(), 40, 2);
+                    anillo(level, position(), 1 + t % 30 / 5.0, ParticleTypes.FLAME);
+                }
+            }
+        }
+    }
+
+    // ---------- Utilidades ----------
+    private void pegar(ServerPlayer p, float base, double empuje) {
+        if (p.hurt(damageSources().mobAttack(this), dano(base))) {
+            p.knockback(empuje, getX() - p.getX(), getZ() - p.getZ());
+            p.hurtMarked = true;
+        }
+    }
+
+    private static boolean cerca(ServerPlayer p, Vec3 c, double r) { return cerca(p.position(), c, r); }
+    private static boolean cerca(Vec3 p, Vec3 c, double r) {
+        return Math.hypot(p.x - c.x, p.z - c.z) <= r && Math.abs(p.y - c.y) < 4;
+    }
+
+    private static boolean enLinea(Vec3 p, Vec3 a, Vec3 b, double ancho) {
+        Vec3 ab = b.subtract(a).multiply(1, 0, 1), ap = p.subtract(a).multiply(1, 0, 1);
+        double k = Math.max(0, Math.min(1, ap.dot(ab) / Math.max(0.001, ab.lengthSqr())));
+        return ap.distanceTo(ab.scale(k)) <= ancho && Math.abs(p.y - a.y) < 4;
+    }
+
+    private Vec3 alAzar(double radio) {
+        double a = random.nextDouble() * Math.PI * 2, r = Math.sqrt(random.nextDouble()) * radio;
+        return centro.add(Math.cos(a) * r, 0, Math.sin(a) * r);
+    }
+
+    private void mirar(Vec3 v) {
+        float yaw = (float) (Math.toDegrees(Math.atan2(v.z - getZ(), v.x - getX())) - 90);
+        setYRot(yaw);
+        setYBodyRot(yaw);
+        setYHeadRot(yaw);
+    }
+
+    private static ParticleOptions rojo() { return new DustParticleOptions(new Vector3f(1, 0.1F, 0), 2F); }
+    private static ParticleOptions bloque(Block b) { return new BlockParticleOption(ParticleTypes.BLOCK, b.defaultBlockState()); }
+
+    private void particulas(ServerLevel l, ParticleOptions tipo, Vec3 p, int n, double d) {
+        l.sendParticles(tipo, p.x, p.y + 0.1, p.z, n, d, d / 4, d, 0.02);
+    }
+
+    private void anillo(ServerLevel l, Vec3 c, double r, ParticleOptions tipo) {
+        int n = (int) Math.min(64, 8 + r * 4);
+        for (int i = 0; i < n; i++) {
+            double a = i * Math.PI * 2 / n;
+            particulas(l, tipo, c.add(Math.cos(a) * r, 0, Math.sin(a) * r), 1, 0);
+        }
+    }
+
+    private void linea(ServerLevel l, Vec3 fin, ParticleOptions tipo) {
+        Vec3 d = fin.subtract(position());
+        int n = (int) d.length();
+        for (int i = 1; i <= n; i++) particulas(l, tipo, position().add(d.scale(i / (double) n)), 1, 0.1);
+    }
+
+    private void sonido(SoundEvent s, float volumen, float tono) {
+        level().playSound(null, getX(), getY(), getZ(), s, SoundSource.HOSTILE, volumen, tono);
+    }
+
+    private void titulo(ServerLevel l, String texto) {
+        for (ServerPlayer p : l.players())
+            if (p.distanceToSqr(this) < 4096) p.connection.send(new ClientboundSetTitleTextPacket(Component.literal(texto)));
+    }
+
+    // ---------- Daño recibido ----------
+    @Override
+    public boolean hurt(DamageSource source, float amount) {
+        if (source.is(DamageTypeTags.BYPASSES_INVULNERABILITY)) return super.hurt(source, amount);
+        if (!(source.getEntity() instanceof Player p) || !iniciado) return false;
+        int h = habilidad();
+        if (h == APARECER || h == CAMBIO || (h == EXCAVAR && tiempo() < 50)) return false;
+        if (centro != null && p.position().distanceTo(centro) > 30) return false;
+
+        // La vida real es 300; el daño se reduce para simular la vida total (evita el límite de 1024)
+        float real = amount * 300F / vidaTotal();
+        // No se puede saltar una fase de un solo golpe
+        if (fase() < 3) {
+            float tope = getHealth() - getMaxHealth() * (fase() == 1 ? 0.7F : 0.35F);
+            if (tope <= 0) return false;
+            real = Math.min(real, tope);
+        }
+        invulnerableTime = 0; // varios jugadores pueden atacar a la vez
+        return super.hurt(source, real);
+    }
+
+    // ---------- Derrota y recompensas ----------
+    @Override
+    protected void tickDeath() {
+        deathTime++;
+        if (!(level() instanceof ServerLevel l)) return;
+        barra.setProgress(0);
+        if (deathTime % 5 == 0) {
+            particulas(l, ParticleTypes.EXPLOSION, position().add(0, 2, 0), 3, 1.5);
+            particulas(l, ParticleTypes.END_ROD, position().add(0, 2, 0), 30, 2);
+            sonido(SoundEvents.ANVIL_LAND, 2F, 0.4F + deathTime / 100F);
+        }
+        if (deathTime >= 80) {
+            sonido(SoundEvents.BEACON_DEACTIVATE, 3F, 0.5F);
+            titulo(l, "§aLa Pala Ancestral ha caído");
+            barra.removeAllPlayers();
+            remove(RemovalReason.KILLED);
+        }
+    }
+
+    @Override
+    protected void dropCustomDeathLoot(ServerLevel level, DamageSource source, boolean recent) {
+        spawnAtLocation(PalaMod.PALA_ITEM.get());
+        for (int i = 0; i < 8; i++) spawnAtLocation(PalaMod.FRAGMENTO.get());
+        for (int i = 0; i < 6; i++) spawnAtLocation(Items.DIAMOND);
+        for (int i = 0; i < 2; i++) spawnAtLocation(Items.NETHERITE_SCRAP);
+    }
+
+    // ---------- Barra, guardado y protecciones ----------
+    @Override
+    public void startSeenByPlayer(ServerPlayer p) { super.startSeenByPlayer(p); barra.addPlayer(p); }
+    @Override
+    public void stopSeenByPlayer(ServerPlayer p) { super.stopSeenByPlayer(p); barra.removePlayer(p); }
+    @Override
+    public boolean removeWhenFarAway(double d) { return false; }
+    @Override
+    public boolean isPushable() { return false; }
+
+    @Override
+    public void addAdditionalSaveData(CompoundTag tag) {
+        super.addAdditionalSaveData(tag);
+        tag.putBoolean("iniciado", iniciado);
+        tag.putInt("jugadores", jugadores);
+        tag.putInt("fase", fase());
+        if (centro != null) {
+            tag.putDouble("cx", centro.x);
+            tag.putDouble("cy", centro.y);
+            tag.putDouble("cz", centro.z);
+        }
+    }
+
+    @Override
+    public void readAdditionalSaveData(CompoundTag tag) {
+        super.readAdditionalSaveData(tag);
+        iniciado = tag.getBoolean("iniciado");
+        jugadores = Math.max(1, tag.getInt("jugadores"));
+        entityData.set(FASE, Math.max(1, tag.getInt("fase")));
+        if (tag.contains("cx")) centro = new Vec3(tag.getDouble("cx"), tag.getDouble("cy"), tag.getDouble("cz"));
+    }
+}

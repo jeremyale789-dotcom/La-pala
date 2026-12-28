@@ -1,0 +1,6 @@
+La Pala Ancestral - Forge 1.21.1
+1. Sube TODO (incluida la carpeta oculta .github) a un repositorio nuevo.
+2. En GitHub > Actions, descarga el artefacto "pala_ancestral" y saca el .jar.
+3. Pon el .jar en la carpeta mods (en servidor: también en la del servidor).
+4. En un lugar plano y vacío usa /pala arena (requiere trucos/OP). BORRA el terreno en un radio de 26.
+5. Ponte en supervivencia (no en Pacífico) y avanza hacia el jefe.

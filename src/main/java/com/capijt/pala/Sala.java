@@ -40,7 +40,7 @@ public class Sala extends Entity {
         super.tick();
         if (!(level() instanceof ServerLevel l) || tickCount % 10 != 0) return;
         List<ServerPlayer> dentro = l.getPlayers(p -> p.isAlive() && !p.isCreative() && !p.isSpectator()
-                && Math.abs(p.getX() - getX()) < 9 && Math.abs(p.getZ() - getZ()) < 9 && Math.abs(p.getY() - getY()) < 7);
+                && Math.abs(p.getX() - getX()) < 14 && Math.abs(p.getZ() - getZ()) < 14 && Math.abs(p.getY() - getY()) < 12);
         if (!activa) {
             if (dentro.isEmpty()) return;
             activa = true;
@@ -78,7 +78,13 @@ public class Sala extends Entity {
         for (int i = 0; i < n; i++) {
             Criatura m = PalaMod.CRIATURAS.get(tipo).get().create(l);
             if (m == null) continue;
-            m.moveTo(getX() + random.nextInt(11) - 5, getY() + 0.5, getZ() + random.nextInt(11) - 5, 0, 0);
+            double x = getX(), z = getZ();
+            for (int intento = 0; intento < 10; intento++) {
+                x = getX() + random.nextInt(21) - 10;
+                z = getZ() + random.nextInt(21) - 10;
+                if (l.getBlockState(net.minecraft.core.BlockPos.containing(x, getY() + 0.5, z)).isAir()) break;
+            }
+            m.moveTo(x, getY() + 0.5, z, 0, 0);
             m.setPersistenceRequired();
             l.addFreshEntity(m);
             mobs.add(m.getUUID());
@@ -86,7 +92,7 @@ public class Sala extends Entity {
     }
 
     private void puertas(ServerLevel l, Block b) {
-        for (int z = -10; z <= 10; z += 20) for (int x = -1; x <= 1; x++) for (int y = 0; y <= 3; y++)
+        for (int z = -15; z <= 15; z += 30) for (int x = -2; x <= 2; x++) for (int y = 0; y <= 4; y++)
             l.setBlock(blockPosition().offset(x, y, z), b.defaultBlockState(), 3);
     }
 

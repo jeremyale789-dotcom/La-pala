@@ -73,6 +73,10 @@ public class PalaRenderer extends EntityRenderer<PalaBoss> {
             inclinacion = 18;
             estira = 0.85F + salto * 0.25F;
         }
+        if (h == PalaBoss.PIEDRA) { // clava la pala, saca la roca y la lanza
+            inclinacion = t < 10 ? t * 9 : t < 30 ? 90 - (t - 10) * 4.5F : t < 36 ? -(t - 30) * 15 : 0;
+            alto -= t < 10 ? t * 0.15F : t < 30 ? 1.5F - (t - 10) * 0.075F : 0;
+        }
         if (h == PalaBoss.GOLPE) { // voltereta y mazazo
             inclinacion = t < 20 ? -t * 18 : 90;
             alto += t < 20 ? Mth.sin(t / 20 * Mth.PI) * 3 : 0;
@@ -99,6 +103,15 @@ public class PalaRenderer extends EntityRenderer<PalaBoss> {
         pose.scale(escala * (2 - estira), escala * estira, escala * (2 - estira));
         modelo(e, pose, buffers, light);
         pose.popPose();
+        Vector3f piedra = e.roca();
+        if (piedra.lengthSquared() > 0.01F) {
+            pose.pushPose();
+            pose.translate(piedra.x, piedra.y, piedra.z);
+            pose.mulPose(Axis.XP.rotationDegrees(edad * 12));
+            pose.mulPose(Axis.YP.rotationDegrees(edad * 9));
+            Cubo.caja(pose, buffers.getBuffer(RenderType.entityCutoutNoCull(ROCA)), -0.7F, -0.7F, -0.7F, 0.7F, 0.7F, 0.7F, light, 0xFFFFFF);
+            pose.popPose();
+        }
         // Rocas que orbitan: más en cada fase
         int rocas = e.fase() * 3 - 3;
         for (int i = 0; i < rocas; i++) {

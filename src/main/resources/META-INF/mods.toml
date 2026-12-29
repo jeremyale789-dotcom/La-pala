@@ -3,7 +3,7 @@ loaderVersion="[52,)"
 license="All Rights Reserved"
 [[mods]]
 modId="pala"
-version="1.0.0"
+version="2.0.0"
 displayName="La Pala Ancestral"
 description="Jefe multijugador de 3 fases."
 [[dependencies.pala]]

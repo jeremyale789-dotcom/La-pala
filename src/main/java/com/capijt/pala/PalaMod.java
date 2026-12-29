@@ -33,8 +33,12 @@ public class PalaMod {
     public static final RegistryObject<EntityType<Topo>> TOPO = ENTITIES.register("topo_minero",
             () -> EntityType.Builder.of(Topo::new, MobCategory.MONSTER).sized(0.6F, 0.5F).build("topo_minero"));
 
+    public static final RegistryObject<EntityType<Roca>> ROCA = ENTITIES.register("roca",
+            () -> EntityType.Builder.<Roca>of(Roca::new, MobCategory.MISC).sized(1.2F, 1.2F)
+                    .updateInterval(20).build("roca"));
+
     public static final RegistryObject<Item> EGG = ITEMS.register("pala_spawn_egg",
-            () -> new ForgeSpawnEggItem(PALA, 0x2B2B30, 0xFF8800, new Item.Properties()));
+            () -> new ForgeSpawnEggItem(PALA, 0xFFFFFF, 0xFFFFFF, new Item.Properties()));
     public static final RegistryObject<Item> PALA_ITEM = ITEMS.register("pala_yacimiento", PalaYacimiento::new);
     public static final RegistryObject<Item> FRAGMENTO = ITEMS.register("fragmento_ancestral",
             () -> new Item(new Item.Properties().fireResistant().rarity(Rarity.EPIC)));

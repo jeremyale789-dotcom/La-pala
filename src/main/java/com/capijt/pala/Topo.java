@@ -17,8 +17,8 @@ public class Topo extends Silverfish {
     public Topo(EntityType<? extends Silverfish> type, Level level) { super(type, level); }
 
     public static AttributeSupplier.Builder attributes() {
-        return Monster.createMonsterAttributes().add(Attributes.MAX_HEALTH, 12)
-                .add(Attributes.MOVEMENT_SPEED, 0.28).add(Attributes.ATTACK_DAMAGE, 3);
+        return Monster.createMonsterAttributes().add(Attributes.MAX_HEALTH, 24)
+                .add(Attributes.MOVEMENT_SPEED, 0.34).add(Attributes.ATTACK_DAMAGE, 3);
     }
 
     @Override

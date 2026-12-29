@@ -1,29 +1,45 @@
 package com.capijt.pala;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.minecraft.client.renderer.RenderType;
 import com.mojang.math.Axis;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
-import net.minecraft.client.renderer.entity.ItemRenderer;
-import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.inventory.InventoryMenu;
-import net.minecraft.world.item.ItemDisplayContext;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import org.joml.Vector3f;
 
 /** Dibuja una pala de netherite gigante y la anima según la habilidad. */
 public class PalaRenderer extends EntityRenderer<PalaBoss> {
-    private final ItemRenderer items;
+    private static final ResourceLocation METAL = Cubo.textura("metal"), MADERA = Cubo.textura("madera"),
+            GRIETAS = Cubo.textura("grietas"), OJO = Cubo.textura("ojo"), ROCA = Cubo.textura("roca");
+    // Hoja de la pala: {medio ancho, desde, hasta}
+    private static final float[][] HOJA = {{1.3F, -0.9F, 0.4F}, {1.15F, -1.6F, -0.9F}, {0.85F, -2.1F, -1.6F}, {0.45F, -2.5F, -2.1F}};
 
     public PalaRenderer(EntityRendererProvider.Context ctx) {
         super(ctx);
-        items = ctx.getItemRenderer();
-        shadowRadius = 1.5F;
+        shadowRadius = 1.8F;
+    }
+
+    private void modelo(PalaBoss e, PoseStack pose, MultiBufferSource buf, int luz) {
+        int color = e.fase() == 1 ? 0xFF9A20 : e.fase() == 2 ? 0xFF3010 : 0xC040FF;
+        VertexConsumer v = buf.getBuffer(RenderType.entityCutoutNoCull(MADERA));
+        Cubo.caja(pose, v, -0.18F, 0.9F, -0.18F, 0.18F, 3.1F, 0.18F, luz, 0xFFFFFF);
+        Cubo.caja(pose, v, -0.75F, 3.1F, -0.22F, 0.75F, 3.45F, 0.22F, luz, 0xFFFFFF);
+        v = buf.getBuffer(RenderType.entityCutoutNoCull(METAL));
+        for (float[] h : HOJA) Cubo.caja(pose, v, -h[0], h[1], -0.22F, h[0], h[2], 0.22F, luz, 0xFFFFFF);
+        Cubo.caja(pose, v, -0.4F, 0.4F, -0.3F, 0.4F, 1.1F, 0.3F, luz, 0xFFFFFF);
+        for (int lado = -1; lado <= 1; lado += 2) // cuernos
+            Cubo.caja(pose, v, lado * 1.3F - 0.2F, -0.1F, -0.25F, lado * 1.3F + 0.2F, 1.0F, 0.25F, luz, 0xB0A080);
+        v = buf.getBuffer(RenderType.eyes(GRIETAS));
+        for (float[] h : HOJA) Cubo.caja(pose, v, -h[0], h[1], -0.23F, h[0], h[2], 0.23F, 0xF000F0, color);
+        v = buf.getBuffer(RenderType.eyes(OJO));
+        for (int lado = -1; lado <= 1; lado += 2)
+            Cubo.caja(pose, v, lado * 0.55F - 0.3F, -0.35F, -0.27F, lado * 0.55F + 0.3F, 0.0F, 0.27F, 0xF000F0, 0xFFE040);
     }
 
     @Override
@@ -41,7 +57,11 @@ public class PalaRenderer extends EntityRenderer<PalaBoss> {
             inclinacion = t < 80 ? -t / 2 : 0;
         }
         if (h == PalaBoss.REMOLINO && t > 20) giro = t * 45;
-        if (h == PalaBoss.EXCAVAR) alto -= t < 20 ? t * 0.3F : t < 50 ? 8 : Math.max(0, 6 - (t - 50));
+        if (h == PalaBoss.EXCAVAR) {
+            float hundido = t < 20 ? t * 0.4F : t < 50 ? 9 : Math.max(0, 9 - (t - 50) * 1.5F);
+            if (e.fase() > 1 && t > 60) hundido = t < 70 ? (t - 60) : t < 85 ? 9 : Math.max(0, 9 - (t - 85) * 1.5F);
+            alto -= hundido;
+        }
         if (h == PalaBoss.APARECER) alto -= Math.max(0, 6 - t * 0.15F);
         if (h == PalaBoss.CAMBIO) giro = t * 24;
         if (e.deathTime > 0) {
@@ -54,11 +74,24 @@ public class PalaRenderer extends EntityRenderer<PalaBoss> {
         pose.translate(fuera.x, alto + fuera.y, fuera.z);
         pose.mulPose(Axis.YP.rotationDegrees((volando ? edad * 50 : -yaw) + giro));
         pose.mulPose(Axis.XP.rotationDegrees(inclinacion));
+        float escala = e.fase() == 3 ? 1.25F : 1F;
+        pose.scale(escala, escala, escala);
+        modelo(e, pose, buffers, light);
         pose.mulPose(Axis.ZP.rotationDegrees(-135)); // hoja hacia abajo
         pose.scale(4.5F, 4.5F, 4.5F);
         items.renderStatic(new ItemStack(Items.NETHERITE_SHOVEL), ItemDisplayContext.NONE,
                 e.fase() == 3 ? 0xF000F0 : light, OverlayTexture.NO_OVERLAY, pose, buffers, e.level(), e.getId());
         pose.popPose();
+        // Rocas que orbitan: más en cada fase
+        int rocas = e.fase() * 4 - 4;
+        for (int i = 0; i < rocas; i++) {
+            pose.pushPose();
+            pose.mulPose(Axis.YP.rotationDegrees(edad * 4 + i * 360F / rocas));
+            pose.translate(3.2, 2.5 + Mth.sin(edad * 0.1F + i), 0);
+            pose.mulPose(Axis.XP.rotationDegrees(edad * 7 + i * 40));
+            Cubo.caja(pose, buffers.getBuffer(RenderType.entityCutoutNoCull(ROCA)), -0.3F, -0.3F, -0.3F, 0.3F, 0.3F, 0.3F, light, 0xFFFFFF);
+            pose.popPose();
+        }
         super.render(e, yaw, partial, pose, buffers, light);
     }
 

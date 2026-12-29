@@ -3,8 +3,8 @@ loaderVersion="[52,)"
 license="All Rights Reserved"
 [[mods]]
 modId="pala"
-version="2.0.0"
-displayName="La Pala Ancestral"
+version="3.0.0"
+displayName="La Pala"
 description="Jefe multijugador de 3 fases."
 [[dependencies.pala]]
 modId="forge"

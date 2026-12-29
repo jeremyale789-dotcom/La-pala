@@ -16,7 +16,7 @@ import org.joml.Vector3f;
 /** Dibuja una pala de netherite gigante y la anima según la habilidad. */
 public class PalaRenderer extends EntityRenderer<PalaBoss> {
     private static final ResourceLocation METAL = Cubo.textura("metal"), MADERA = Cubo.textura("madera"),
-            GRIETAS = Cubo.textura("grietas"), OJO = Cubo.textura("ojo"), ROCA = Cubo.textura("roca");
+            OJO = Cubo.textura("ojo"), ROCA = Cubo.textura("roca");
     // Hoja de la pala: {medio ancho, desde, hasta}
     private static final float[][] HOJA = {{1.3F, -0.9F, 0.4F}, {1.15F, -1.6F, -0.9F}, {0.85F, -2.1F, -1.6F}, {0.45F, -2.5F, -2.1F}};
 
@@ -26,7 +26,6 @@ public class PalaRenderer extends EntityRenderer<PalaBoss> {
     }
 
     private void modelo(PalaBoss e, PoseStack pose, MultiBufferSource buf, int luz) {
-        int color = e.fase() == 1 ? 0xFF9A20 : e.fase() == 2 ? 0xFF3010 : 0xC040FF;
         VertexConsumer v = buf.getBuffer(RenderType.entityCutoutNoCull(MADERA));
         Cubo.caja(pose, v, -0.18F, 0.9F, -0.18F, 0.18F, 3.1F, 0.18F, luz, 0xFFFFFF);
         Cubo.caja(pose, v, -0.75F, 3.1F, -0.22F, 0.75F, 3.45F, 0.22F, luz, 0xFFFFFF);
@@ -35,8 +34,6 @@ public class PalaRenderer extends EntityRenderer<PalaBoss> {
         Cubo.caja(pose, v, -0.4F, 0.4F, -0.3F, 0.4F, 1.1F, 0.3F, luz, 0xFFFFFF);
         for (int lado = -1; lado <= 1; lado += 2) // cuernos
             Cubo.caja(pose, v, lado * 1.3F - 0.2F, -0.1F, -0.25F, lado * 1.3F + 0.2F, 1.0F, 0.25F, luz, 0xB0A080);
-        v = buf.getBuffer(RenderType.eyes(GRIETAS));
-        for (float[] h : HOJA) Cubo.caja(pose, v, -h[0], h[1], -0.23F, h[0], h[2], 0.23F, 0xF000F0, color);
         v = buf.getBuffer(RenderType.eyes(OJO));
         for (int lado = -1; lado <= 1; lado += 2)
             Cubo.caja(pose, v, lado * 0.55F - 0.3F, -0.35F, -0.27F, lado * 0.55F + 0.3F, 0.0F, 0.27F, 0xF000F0, 0xFFE040);
@@ -69,17 +66,41 @@ public class PalaRenderer extends EntityRenderer<PalaBoss> {
             alto -= e.deathTime * 0.02F;
         }
         boolean volando = fuera.lengthSquared() > 0.01F;
+        float ladeo = Mth.sin(edad * 0.06F) * 6, estira = 1;
+        if (h == 0 && e.walkAnimation.speed(partial) > 0.1F) { // camina a saltos
+            float salto = Math.abs(Mth.sin(edad * 0.3F));
+            alto += salto * 1.2F;
+            inclinacion = 18;
+            estira = 0.85F + salto * 0.25F;
+        }
+        if (h == PalaBoss.GOLPE) { // voltereta y mazazo
+            inclinacion = t < 20 ? -t * 18 : 90;
+            alto += t < 20 ? Mth.sin(t / 20 * Mth.PI) * 3 : 0;
+        }
+        if (h == PalaBoss.ONDA) ladeo = t < 20 ? -t * 3 : Math.min(70, -60 + (t - 20) * 25);
+        if (h == PalaBoss.LLUVIA || h == PalaBoss.TOPOS) {
+            alto += Math.abs(Mth.sin(t * 0.35F)) * 1.8F;
+            giro = Mth.sin(t * 0.4F) * 40;
+        }
+        if (h == PalaBoss.GRIETAS) { // taladro
+            giro = t * 30;
+            alto -= Math.min(1.5F, t / 20);
+        }
+        if (h == PalaBoss.BUMERAN && !volando) giro = t * 36;
+        if (h == PalaBoss.FOSA) { ladeo = Mth.sin(t * 0.5F) * 30; giro = t * 18; }
+        if (h == PalaBoss.GOLPE && t > 20 && t < 28 || h == PalaBoss.EXCAVAR && t > 50 && t < 58) estira = 0.7F;
 
         pose.pushPose();
         pose.translate(fuera.x, alto + fuera.y, fuera.z);
         pose.mulPose(Axis.YP.rotationDegrees((volando ? edad * 50 : -yaw) + giro));
         pose.mulPose(Axis.XP.rotationDegrees(inclinacion));
+        pose.mulPose(Axis.ZP.rotationDegrees(ladeo));
         float escala = e.fase() == 3 ? 1.25F : 1F;
-        pose.scale(escala, escala, escala);
+        pose.scale(escala * (2 - estira), escala * estira, escala * (2 - estira));
         modelo(e, pose, buffers, light);
         pose.popPose();
         // Rocas que orbitan: más en cada fase
-        int rocas = e.fase() * 4 - 4;
+        int rocas = e.fase() * 3 - 3;
         for (int i = 0; i < rocas; i++) {
             pose.pushPose();
             pose.mulPose(Axis.YP.rotationDegrees(edad * 4 + i * 360F / rocas));

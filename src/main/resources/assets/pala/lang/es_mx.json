@@ -1,7 +1,1 @@
-{
-  "entity.pala.pala_ancestral": "La Pala Ancestral",
-  "entity.pala.topo_minero": "Topo minero",
-  "item.pala.pala_spawn_egg": "Huevo de La Pala Ancestral",
-  "item.pala.pala_yacimiento": "Pala del Yacimiento",
-  "item.pala.fragmento_ancestral": "Fragmento Ancestral"
-}
+{"entity.pala.pala_ancestral": "La Pala", "entity.pala.topo_minero": "Topo minero", "entity.pala.larva_grava": "Larva de grava", "entity.pala.escarabajo_cuarzo": "Escarabajo de cuarzo", "entity.pala.minero_hueco": "Minero hueco", "entity.pala.lampara_errante": "Lámpara errante", "entity.pala.golem_escombro": "Gólem de escombro", "item.pala.pala_spawn_egg": "Huevo de La Pala", "item.pala.pala_yacimiento": "Pala del Yacimiento (pala)", "item.pala.pico_yacimiento": "Pala del Yacimiento (pico)", "item.pala.fragmento_ancestral": "Fragmento Ancestral", "block.pala.runa": "Runa de la Pala", "key.pala.modo": "Cambiar pala/pico", "key.categories.pala": "La Pala"}

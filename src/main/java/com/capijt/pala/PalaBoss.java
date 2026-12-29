@@ -33,7 +33,7 @@ public class PalaBoss extends Monster {
     private static final String[] NOMBRES = {"", "Golpe de pala", "Onda de grava", "Excavación sorpresa",
             "Lluvia de piedras", "Remolino de pala", "Grietas explosivas", "Topos mineros", "Pala bumerán",
             "Fosa de arena", "¡TERREMOTO DEL YACIMIENTO!"};
-    private static final int[] DURACION = {0, 55, 50, 100, 80, 70, 70, 40, 65, 100, 200, 80, 70};
+    private static final int[] DURACION = {0, 55, 50, 100, 80, 70, 70, 40, 65, 100, 215, 80, 70};
     private static final int[] RECARGA = {0, 100, 160, 280, 320, 240, 300, 600, 200, 400, 900};
 
     private static final EntityDataAccessor<Integer> HABILIDAD = SynchedEntityData.defineId(PalaBoss.class, EntityDataSerializers.INT);
@@ -42,12 +42,14 @@ public class PalaBoss extends Monster {
     // Posición de la pala lanzada, relativa al jefe
     private static final EntityDataAccessor<Vector3f> LANZADA = SynchedEntityData.defineId(PalaBoss.class, EntityDataSerializers.VECTOR3);
 
-    private final ServerBossEvent barra = new ServerBossEvent(Component.literal("La Pala Ancestral"),
+    private final ServerBossEvent barra = new ServerBossEvent(Component.literal("La Pala"),
             BossEvent.BossBarColor.YELLOW, BossEvent.BossBarOverlay.NOTCHED_10);
     private final int[] enfriamiento = new int[11];
     private final List<Vec3> zonas = new ArrayList<>();
     private final Set<UUID> golpeados = new HashSet<>();
-    private final List<Topo> topos = new ArrayList<>();
+    private final List<Criatura> topos = new ArrayList<>();
+    private final Set<UUID> participantes = new HashSet<>();
+    private final Set<String> avisos = new HashSet<>();
     private Vec3 centro, marca = Vec3.ZERO, dir = Vec3.ZERO;
     private boolean iniciado;
     private int jugadores = 1, pausa = 40, combo = 0, sinJugadores = 0, musica = 0;
@@ -92,10 +94,10 @@ public class PalaBoss extends Monster {
         ServerLevel level = (ServerLevel) level();
         if (centro == null) centro = position();
         List<ServerPlayer> vivos = level.getPlayers(p -> p.isAlive() && !p.isSpectator() && !p.isCreative()
-                && p.position().distanceTo(centro) < 32);
+                && p.position().distanceTo(centro) < 45);
 
         if (!iniciado) {
-            if (vivos.stream().anyMatch(p -> p.position().distanceTo(centro) < 24)) iniciar(level);
+            if (vivos.stream().anyMatch(p -> p.position().distanceTo(centro) < 36)) iniciar(level);
             return;
         }
         sinJugadores = vivos.isEmpty() ? sinJugadores + 1 : 0;
@@ -106,7 +108,10 @@ public class PalaBoss extends Monster {
             musica = 2960;
         }
         barra.setProgress(getHealth() / getMaxHealth());
+        encerrar(level, vivos);
         if (vivos.isEmpty()) return;
+        if (tickCount % 20 == 0) for (ServerPlayer p : vivos)
+            if (tocaRuna(level, p)) p.hurt(damageSources().magic(), fase() == 1 ? 6 : 12);
 
         ServerPlayer objetivo = vivos.stream().min(Comparator.comparingDouble(p -> p.distanceToSqr(this))).get();
         for (int i = 1; i < enfriamiento.length; i++) if (enfriamiento[i] > 0) enfriamiento[i]--;
@@ -115,7 +120,7 @@ public class PalaBoss extends Monster {
         int nueva = pct <= 0.3501F ? 3 : pct <= 0.7001F ? 2 : 1;
         if (nueva > fase()) cambiarFase(level, nueva);
 
-        if (position().distanceTo(centro) > 26) teleportTo(centro.x, centro.y, centro.z);
+        if (position().distanceTo(centro) > 36) teleportTo(centro.x, centro.y, centro.z);
         if (fase() > 1 && tickCount % 4 == 0)
             particulas(level, fase() == 3 ? ParticleTypes.FLAME : ParticleTypes.LAVA, position().add(0, 2, 0), fase() * 2, 0.8);
 
@@ -139,9 +144,9 @@ public class PalaBoss extends Monster {
         iniciado = true;
         jugadores = Math.max(1, level.getServer().getPlayerCount());
         setHealth(getMaxHealth());
-        barra.setName(Component.literal("La Pala Ancestral (" + vidaTotal() + " HP)"));
+        barra.setName(Component.literal("La Pala (" + vidaTotal() + " HP)"));
         empezar(APARECER);
-        titulo(level, "§6LA PALA ANCESTRAL");
+        titulo(level, "§6LA PALA");
         sonido(SoundEvents.WARDEN_ROAR, 2F, 0.6F);
     }
 
@@ -153,7 +158,8 @@ public class PalaBoss extends Monster {
         setGlowingTag(false);
         terminar(habilidad());
         Arrays.fill(enfriamiento, 0);
-        topos.forEach(Topo::discard);
+        topos.forEach(Criatura::discard);
+        participantes.clear();
         topos.clear();
         setHealth(getMaxHealth());
         barra.setProgress(1);
@@ -162,6 +168,8 @@ public class PalaBoss extends Monster {
 
     private void cambiarFase(ServerLevel level, int nueva) {
         entityData.set(FASE, nueva);
+        Efecto.crear(level, 3, getX(), getY(), getZ(), 2, 50, nueva == 2 ? 0xFF3010 : 0xC040FF);
+        Efecto.crear(level, 1, getX(), getY(), getZ(), 30, 45, 0xFFFFFF);
         setGlowingTag(true);
         empezar(CAMBIO);
         combo = 0;
@@ -177,6 +185,7 @@ public class PalaBoss extends Monster {
         entityData.set(LANZADA, new Vector3f());
         zonas.clear();
         golpeados.clear();
+        avisos.clear();
     }
 
     private void terminar(int h) {
@@ -223,7 +232,10 @@ public class PalaBoss extends Monster {
                 for (int i = 0; i < 3 + fase() * 2; i++) zonas.add(alAzar(22));
             }
             case TERREMOTO -> {
-                for (int i = 0; i < 4; i++) zonas.add(centro.add(Math.cos(i * Math.PI / 2) * 12, 0, Math.sin(i * Math.PI / 2) * 12));
+                for (int i = 0; i < 8; i++) {
+                    double radio = i < 4 ? 12 : 29;
+                    zonas.add(centro.add(Math.cos(i * Math.PI / 2) * radio, 0, Math.sin(i * Math.PI / 2) * radio));
+                }
                 titulo(level, "§4¡Ve a las zonas verdes!");
                 sonido(SoundEvents.WARDEN_SONIC_CHARGE, 3F, 0.5F);
             }
@@ -238,6 +250,7 @@ public class PalaBoss extends Monster {
                 if (t < 20 && t % 4 == 0) for (int i = 2; i <= 6; i += 2) anillo(level, position().add(dir.scale(i)), 1, rojo());
                 if (t == 20) {
                     sonido(SoundEvents.ANVIL_LAND, 2F, 0.5F);
+                    for (int i = 2; i <= 6; i += 2) pua(level, position().add(dir.scale(i)), 1.2);
                     particulas(level, bloque(Blocks.DIRT), position().add(dir.scale(3)), 80, 2);
                     for (ServerPlayer p : vivos) {
                         Vec3 v = p.position().subtract(position()).multiply(1, 0, 1);
@@ -246,6 +259,7 @@ public class PalaBoss extends Monster {
                 }
                 if (t > 24 && t < 45 && t % 4 == 0) anillo(level, position(), 8, rojo());
                 if (t == 45) {
+                    Efecto.crear(level, 1, getX(), getY(), getZ(), 8, 14, 0xFFFFFF);
                     sonido(SoundEvents.GENERIC_EXPLODE.value(), 3F, 0.6F);
                     anillo(level, position(), 4, ParticleTypes.EXPLOSION);
                     anillo(level, position(), 8, bloque(Blocks.DIRT));
@@ -261,6 +275,7 @@ public class PalaBoss extends Monster {
                     if (t >= 20 && t < 44) {
                         Vec3 o = position().add(d.scale(t - 19));
                         particulas(level, bloque(Blocks.GRAVEL), o.add(0, 0.5, 0), 25, 0.6);
+                        if (t % 3 == 0) pua(level, o, 0.6);
                         if (t % 3 == 0) particulas(level, ParticleTypes.CAMPFIRE_COSY_SMOKE, o, 2, 0.3);
                         for (ServerPlayer p : vivos) if (cerca(p, o, 1.5) && golpeados.add(p.getUUID())) pegar(p, 5, 0.8);
                     }
@@ -278,6 +293,7 @@ public class PalaBoss extends Monster {
                     if (u >= inicio && u < salida && u % 3 == 0) anillo(level, marca, 4, rojo());
                     if (u == salida) {
                         teleportTo(marca.x, marca.y, marca.z);
+                        pua(level, marca, 3.5);
                         sonido(SoundEvents.ROOTED_DIRT_BREAK, 3F, 0.4F);
                         particulas(level, bloque(Blocks.DIRT), marca, 200, 2.5);
                         particulas(level, ParticleTypes.EXPLOSION, marca, 8, 2);
@@ -289,12 +305,13 @@ public class PalaBoss extends Monster {
                 if (t == 40) { // segunda tanda, sobre la posición nueva
                     zonas.clear();
                     vivos.forEach(v -> zonas.add(v.position()));
-                    for (int n = 0; n < 10 + fase() * 4; n++) zonas.add(alAzar(20));
+                    for (int n = 0; n < 10 + fase() * 4; n++) zonas.add(alAzar(30));
                 }
                 int u = t % 40;
                 for (Vec3 z : zonas) {
                     if (u < 30 && u % 5 == 0) anillo(level, z, 2.5, rojo());
                     if (u == 10) roca(level, z);
+                    if (u == 30) pua(level, z, 1.5);
                     if (u == 30) particulas(level, ParticleTypes.EXPLOSION, z.add(0, 0.5, 0), 3, 0.8);
                 }
                 if (u == 30) {
@@ -315,7 +332,7 @@ public class PalaBoss extends Monster {
             case GRIETAS -> {
                 for (Vec3 fin : zonas) {
                     if (t < 40 && t % 5 == 0) linea(level, fin, rojo());
-                    if (t == 40) linea(level, fin, ParticleTypes.LAVA);
+                    if (t == 40) for (int m = 3; m <= 20; m += 3) pua(level, position().add(fin.subtract(position()).normalize().scale(m)), 0.7);
                     if (t == 40) linea(level, fin, ParticleTypes.EXPLOSION);
                 }
                 if (t == 40) {
@@ -327,10 +344,11 @@ public class PalaBoss extends Monster {
                 if (t == 20) {
                     topos.removeIf(x -> !x.isAlive());
                     for (int i = topos.size(); i < Math.min(10, 2 + jugadores); i++) {
-                        Topo topo = PalaMod.TOPO.get().create(level);
+                        Criatura topo = PalaMod.CRIATURAS.get(0).get().create(level);
                         if (topo == null) continue;
                         Vec3 p = position().add(random.nextInt(9) - 4, 0, random.nextInt(9) - 4);
                         topo.owner = this;
+                        topo.invocada = true;
                         topo.moveTo(p.x, p.y, p.z, 0, 0);
                         topo.getAttribute(Attributes.ATTACK_DAMAGE).setBaseValue(dano(3));
                         level.addFreshEntity(topo);
@@ -375,6 +393,7 @@ public class PalaBoss extends Monster {
                 if (t == 80) {
                     sonido(SoundEvents.GENERIC_EXPLODE.value(), 3F, 0.5F);
                     particulas(level, ParticleTypes.EXPLOSION, marca.add(0, 0.5, 0), 20, 2.5);
+                    pua(level, marca, 4);
                     for (ServerPlayer p : vivos) if (cerca(p, marca, 4)) pegar(p, 8, 1.2);
                 }
             }
@@ -385,7 +404,7 @@ public class PalaBoss extends Monster {
                 }
                 if (t == 80) {
                     sonido(SoundEvents.LIGHTNING_BOLT_THUNDER, 5F, 0.5F);
-                    for (int n = 0; n < 40; n++) {
+                    for (int n = 0; n < 14; n++) {
                         Vec3 q = alAzar(24);
                         if (zonas.stream().noneMatch(z -> cerca(q, z, 5))) roca(level, q);
                     }
@@ -400,9 +419,9 @@ public class PalaBoss extends Monster {
                 for (int inicio = 100; inicio <= 160; inicio += 15) {
                     int edad = t - inicio;
                     if (edad == 0) sonido(SoundEvents.STONE_BREAK, 4F, 0.4F);
-                    if (edad < 0 || edad > 34) continue;
+                    if (edad < 0 || edad > 52) continue;
                     double r = edad * 0.75;
-                    anillo(level, centro, r, bloque(Blocks.DIRT));
+                    if (edad == 0) Efecto.crear(level, 1, centro.x, centro.y, centro.z, 39, 52, 0xFFFFFF);
                     for (ServerPlayer p : vivos) {
                         double d = Math.hypot(p.getX() - centro.x, p.getZ() - centro.z);
                         if (p.onGround() && Math.abs(d - r) < 0.6) pegar(p, 5, 0.4);
@@ -472,21 +491,56 @@ public class PalaBoss extends Monster {
     private static ParticleOptions bloque(Block b) { return new BlockParticleOption(ParticleTypes.BLOCK, b.defaultBlockState()); }
 
     private void particulas(ServerLevel l, ParticleOptions tipo, Vec3 p, int n, double d) {
-        l.sendParticles(tipo, p.x, p.y + 0.1, p.z, n, d, d / 4, d, 0.02);
+        l.sendParticles(tipo, p.x, p.y + 0.1, p.z, Math.max(1, n / 4), d, d / 4, d, 0.02);
     }
 
+    // Los avisos son discos con textura propia (uno por sitio), no nubes de partículas
     private void anillo(ServerLevel l, Vec3 c, double r, ParticleOptions tipo) {
-        int n = (int) Math.min(64, 8 + r * 4);
-        for (int i = 0; i < n; i++) {
-            double a = i * Math.PI * 2 / n;
-            particulas(l, tipo, c.add(Math.cos(a) * r, 0, Math.sin(a) * r), 1, 0);
-        }
+        if (tipo instanceof DustParticleOptions) aviso(l, c, r, 0xFF2000);
+        else if (tipo == ParticleTypes.HAPPY_VILLAGER) aviso(l, c, r, 0x30FF50);
+        else if (tipo != ParticleTypes.END_ROD)
+            for (int i = 0; i < 8; i++) {
+                double a = i * Math.PI / 4;
+                particulas(l, tipo, c.add(Math.cos(a) * r, 0, Math.sin(a) * r), 1, 0);
+            }
     }
 
     private void linea(ServerLevel l, Vec3 fin, ParticleOptions tipo) {
         Vec3 d = fin.subtract(position());
-        int n = (int) d.length();
-        for (int i = 1; i <= n; i++) particulas(l, tipo, position().add(d.scale(i / (double) n)), 1, 0.1);
+        int n = Math.max(1, (int) (d.length() / 2.5));
+        for (int i = 1; i <= n; i++) aviso(l, position().add(d.scale(i / (double) n)), 1.2, 0xFF2000);
+    }
+
+    private void aviso(ServerLevel l, Vec3 c, double r, int color) {
+        if (avisos.add(Math.round(c.x) + " " + Math.round(c.z) + " " + Math.round(r)))
+            Efecto.crear(l, 0, c.x, c.y, c.z, r, habilidad() == TERREMOTO ? 80 : 40, color);
+    }
+
+    private void pua(ServerLevel l, Vec3 c, double r) {
+        Efecto.crear(l, 2, c.x, c.y, c.z, r, 15, 0xFFFFFF);
+    }
+
+    private boolean tocaRuna(ServerLevel l, ServerPlayer p) {
+        var pos = p.blockPosition();
+        if (l.getBlockState(pos.below()).is(PalaMod.RUNA.get())) return true;
+        for (var lado : net.minecraft.core.Direction.Plane.HORIZONTAL)
+            if (l.getBlockState(pos.relative(lado)).is(PalaMod.RUNA.get())) return true;
+        return false;
+    }
+
+    // Nadie sale de la arena hasta vencer al jefe (o morir)
+    private void encerrar(ServerLevel l, List<ServerPlayer> vivos) {
+        vivos.forEach(p -> participantes.add(p.getUUID()));
+        participantes.removeIf(u -> {
+            ServerPlayer p = l.getServer().getPlayerList().getPlayer(u);
+            if (p == null || !p.isAlive() || p.isCreative() || p.isSpectator()) return true;
+            if (p.level() == l && (Math.hypot(p.getX() - centro.x, p.getZ() - centro.z) > 38
+                    || Math.abs(p.getY() - centro.y) > 18)) {
+                p.teleportTo(centro.x, centro.y + 1, centro.z + 20);
+                p.displayClientMessage(Component.literal("§cNo puedes escapar"), true);
+            }
+            return false;
+        });
     }
 
     private void sonido(SoundEvent s, float volumen, float tono) {
@@ -505,7 +559,7 @@ public class PalaBoss extends Monster {
         if (!(source.getEntity() instanceof Player p) || !iniciado) return false;
         int h = habilidad();
         if (h == APARECER || h == CAMBIO || (h == EXCAVAR && (tiempo() < 50 || (fase() > 1 && tiempo() >= 60 && tiempo() < 85)))) return false;
-        if (centro != null && p.position().distanceTo(centro) > 30) return false;
+        if (centro != null && p.position().distanceTo(centro) > 45) return false;
 
         // La vida real es 300; el daño se reduce para simular la vida total (evita el límite de 1024)
         float real = amount * 300F / vidaTotal();
@@ -532,7 +586,7 @@ public class PalaBoss extends Monster {
         }
         if (deathTime >= 80) {
             sonido(SoundEvents.BEACON_DEACTIVATE, 3F, 0.5F);
-            titulo(l, "§aLa Pala Ancestral ha caído");
+            titulo(l, "§aLa Pala ha caído");
             pararMusica(l);
             barra.removeAllPlayers();
             remove(RemovalReason.KILLED);

@@ -77,10 +77,6 @@ public class PalaRenderer extends EntityRenderer<PalaBoss> {
         float escala = e.fase() == 3 ? 1.25F : 1F;
         pose.scale(escala, escala, escala);
         modelo(e, pose, buffers, light);
-        pose.mulPose(Axis.ZP.rotationDegrees(-135)); // hoja hacia abajo
-        pose.scale(4.5F, 4.5F, 4.5F);
-        items.renderStatic(new ItemStack(Items.NETHERITE_SHOVEL), ItemDisplayContext.NONE,
-                e.fase() == 3 ? 0xF000F0 : light, OverlayTexture.NO_OVERLAY, pose, buffers, e.level(), e.getId());
         pose.popPose();
         // Rocas que orbitan: más en cada fase
         int rocas = e.fase() * 4 - 4;
